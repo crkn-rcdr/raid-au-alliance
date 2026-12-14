@@ -1,0 +1,32 @@
+{
+  "apiEndpoint": "https://api.dev.raid.alliancecan.ca",
+  "iamEndpoint": "https://iam.dev.raid.alliancecan.ca",
+  "iamClientId": "static-page-client",
+  "raidDumperClientId": "raid-access-handler",
+  "raidEnv": "dev",
+  "siteUrl": "https://static.dev.raid.alliancecan.ca",
+  "raidUrl": "https://raid.org/",
+  "caching": {
+    "enabled": true,
+    "ttlMs": 2592000000
+  },
+  "header": {
+    "topBar": {
+      "show": false,
+      "label": "",
+      "href": "",
+      "height": "55px"
+    }
+  },
+  "footer": {
+    "show": false,
+    "main": {
+      "logos": [],
+      "text": []
+    },
+    "links": [],
+    "copyright": "",
+    "showSocialLinks": false,
+    "socialLinks": []
+  }
+}

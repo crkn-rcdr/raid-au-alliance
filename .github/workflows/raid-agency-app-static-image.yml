@@ -1,0 +1,56 @@
+name: Build and push raid-agency-app-static image
+
+# The landing page fetches that stage's RAiDs at build time, so each stage has its own image.
+# config/{stage}.json replaces public/app-config.json before docker build (ref: raid-agency-app-static/Dockerfile);
+# the two Keycloak client secrets come from the GitHub environment named after the stage.
+# Manual for until the demo stage; later to be set for 24-hour schedule and the image tag in the k8s-raid-au.
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: Stage (config/{stage}.json and the GitHub environment of that name)
+        type: choice
+        options:
+          - dev
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: raid-agency-app-static-${{ inputs.stage }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.stage }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Using the stage's config
+        run: cp "raid-agency-app-static/config/${{ inputs.stage }}.json" raid-agency-app-static/public/app-config.json
+
+      - name: GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        env:
+          IAM_CLIENT_SECRET: ${{ secrets.IAM_CLIENT_SECRET }}
+          RAID_DUMPER_CLIENT_SECRET: ${{ secrets.RAID_DUMPER_CLIENT_SECRET }}
+          STAGE: ${{ inputs.stage }}
+        run: |
+          OWNER_LC="${GITHUB_REPOSITORY_OWNER,,}"
+          IMAGE="ghcr.io/${OWNER_LC}/raid-agency-app-static:sha-${GITHUB_SHA::7}-${STAGE}-${GITHUB_RUN_NUMBER}"
+          # --build-arg NAME without a value takes it from the env
+          docker build --no-cache --build-arg IAM_CLIENT_SECRET --build-arg RAID_DUMPER_CLIENT_SECRET \
+            -t "${IMAGE}" raid-agency-app-static
+          docker push "${IMAGE}"
+          echo "Image: \`${IMAGE}\`" >> "$GITHUB_STEP_SUMMARY"
