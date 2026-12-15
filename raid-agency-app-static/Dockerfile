@@ -1,5 +1,5 @@
 # Stage 1: fetch data + build the static site
-FROM node:20-alpine AS builder
+FROM node:22-alpine AS builder
 WORKDIR /app
 
 # Install deps (cached layer)
