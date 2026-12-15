@@ -68,6 +68,8 @@ export interface AppConfig {
   raidDumperClientId?: string;
   /** Environment name: prod | demo | test | dev */
   raidEnv?: string;
+  /** Agency app base URL for the "Show/Edit in RAiD App" and "Add RAiD" links, no trailing slash; unset falls back to raidEnv */
+  appUrl?: string;
   /** Public URL this site is served from (used for the sitemap) */
   siteUrl?: string;
   /** Base URL for resolving RAiD handles, e.g. https://raid.org/ */

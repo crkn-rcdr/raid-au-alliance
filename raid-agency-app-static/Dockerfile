@@ -20,6 +20,10 @@ ARG RAID_DUMPER_CLIENT_SECRET
 ENV IAM_CLIENT_SECRET=$IAM_CLIENT_SECRET \
     RAID_DUMPER_CLIENT_SECRET=$RAID_DUMPER_CLIENT_SECRET
 
+# Alliance: base URL of the related-RAiD links (src/components/raid-components); unset = upstream's default
+ARG PUBLIC_BASE_URL
+ENV PUBLIC_BASE_URL=$PUBLIC_BASE_URL
+
 # Fetch RAiD data then build the static site
 RUN npm run build
 

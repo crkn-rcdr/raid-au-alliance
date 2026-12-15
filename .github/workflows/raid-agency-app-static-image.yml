@@ -49,8 +49,11 @@ jobs:
         run: |
           OWNER_LC="${GITHUB_REPOSITORY_OWNER,,}"
           IMAGE="ghcr.io/${OWNER_LC}/raid-agency-app-static:sha-${GITHUB_SHA::7}-${STAGE}-${GITHUB_RUN_NUMBER}"
+          # related-RAiD links point to this stage's own site: query-filled siteUrl from config/<stage>.json
+          export PUBLIC_BASE_URL="$(jq -r .siteUrl raid-agency-app-static/public/app-config.json)/raids/"
           # --build-arg NAME without a value takes it from the env
           docker build --no-cache --build-arg IAM_CLIENT_SECRET --build-arg RAID_DUMPER_CLIENT_SECRET \
-            -t "${IMAGE}" raid-agency-app-static
+            --build-arg PUBLIC_BASE_URL -t "${IMAGE}" raid-agency-app-static
+          echo "PUBLIC_BASE_URL: \`${PUBLIC_BASE_URL}\`" >> "$GITHUB_STEP_SUMMARY"            
           docker push "${IMAGE}"
           echo "Image: \`${IMAGE}\`" >> "$GITHUB_STEP_SUMMARY"

@@ -4,6 +4,7 @@
   "iamClientId": "static-page-client",
   "raidDumperClientId": "raid-access-handler",
   "raidEnv": "dev",
+  "appUrl": "https://dev.raid.alliancecan.ca",
   "siteUrl": "https://static.dev.raid.alliancecan.ca",
   "raidUrl": "https://raid.org/",
   "caching": {
