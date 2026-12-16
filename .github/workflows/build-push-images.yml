@@ -17,9 +17,12 @@ env:
 
 jobs:
   build-and-push:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
+      - name: Docker version (bootBuildImage needs a daemon that accepts API 1.24)
+        run: docker version
+            
       - name: Checkout source
         uses: actions/checkout@v4
 
