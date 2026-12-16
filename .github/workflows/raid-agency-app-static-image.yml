@@ -9,51 +9,119 @@ on:
   workflow_dispatch:
     inputs:
       stage:
-        description: Stage (config/{stage}.json and the GitHub environment of that name)
+        description: Stage (config/<stage>.json and the GitHub environment of that name)
         type: choice
         options:
           - dev
         required: true
+      force:
+        description: Forced rebuild
+        type: boolean
+        default: false
+  schedule:
+    - cron: "18 * * * *"
 
 permissions:
   contents: read
   packages: write
 
 concurrency:
-  group: raid-agency-app-static-${{ inputs.stage }}
+  group: raid-agency-app-static-${{ inputs.stage || 'dev' }}
   cancel-in-progress: false
 
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
-    environment: ${{ inputs.stage }}
+    environment: ${{ inputs.stage || 'dev' }}
+    env:
+      # a scheduled run has no inputs: dev, the only stage so far
+      STAGE: ${{ inputs.stage || 'dev' }}
+      FORCE: ${{ inputs.force || false }}
+      K8S_REPO: crkn-rcdr/k8s-raid-au
+      K8S_IMAGES: components/images/kustomization.yaml
+      DATA_LABEL: ca.alliancecan.raid-data-sha256
     steps:
-      - name: Checkout
+      - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Using the stage's config
-        run: cp "raid-agency-app-static/config/${{ inputs.stage }}.json" raid-agency-app-static/public/app-config.json
+      - name: Checkout k8s-raid-au (the deployed tag)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.K8S_REPO }}
+          ssh-key: ${{ secrets.K8S_DEPLOY_KEY }}
+          path: k8s-raid-au
 
-      - name: GHCR
+      - name: Use the stage's config
+        run: cp "raid-agency-app-static/config/${STAGE}.json" raid-agency-app-static/public/app-config.json
+
+      - name: Login to GitHub Container Registry
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push
+      - name: Check for RAiD changes
         env:
           IAM_CLIENT_SECRET: ${{ secrets.IAM_CLIENT_SECRET }}
           RAID_DUMPER_CLIENT_SECRET: ${{ secrets.RAID_DUMPER_CLIENT_SECRET }}
-          STAGE: ${{ inputs.stage }}
         run: |
+          # The RAiDs the site is built from: the same calls and clients as scripts/fetch-raids.js and
+          # fetch-embargoed-raids.js; their hash goes into the image as label DATA_LABEL.
+          CONFIG=raid-agency-app-static/public/app-config.json
+          API=$(jq -r .apiEndpoint "$CONFIG")
+          TOKEN_URL="$(jq -r .iamEndpoint "$CONFIG")/realms/raid/protocol/openid-connect/token"
+          token() {
+            curl -sSf "$TOKEN_URL" -d grant_type=client_credentials \
+              --data-urlencode "client_id=$1" --data-urlencode "client_secret=$2" | jq -r .access_token
+          }
+          PUBLIC=$(curl -sSf "$API/raid/all-public" \
+            -H "Authorization: Bearer $(token "$(jq -r .iamClientId "$CONFIG")" "$IAM_CLIENT_SECRET")")
+          EMBARGOED=$(curl -sSf "$API/raid/all-embargoed" \
+            -H "Authorization: Bearer $(token "$(jq -r .raidDumperClientId "$CONFIG")" "$RAID_DUMPER_CLIENT_SECRET")")
+          DATA_SHA=$(printf '%s\n%s' "$PUBLIC" "$EMBARGOED" | jq -S -c 'sort_by(.identifier.id)' | sha256sum | cut -d' ' -f1)
+
           OWNER_LC="${GITHUB_REPOSITORY_OWNER,,}"
-          IMAGE="ghcr.io/${OWNER_LC}/raid-agency-app-static:sha-${GITHUB_SHA::7}-${STAGE}-${GITHUB_RUN_NUMBER}"
-          # related-RAiD links point to this stage's own site: query-filled siteUrl from config/<stage>.json
+          REPO="ghcr.io/${OWNER_LC}/raid-agency-app-static"
+          DEPLOYED=$(grep -A1 'name: ghcr.io/crkn-rcdr/raid-agency-app-static$' "k8s-raid-au/${K8S_IMAGES}" | sed -n 's/.*newTag: *//p')
+          docker pull -q "${REPO}:${DEPLOYED}" > /dev/null || true
+          DEPLOYED_SHA=$(docker inspect -f "{{ index .Config.Labels \"${DATA_LABEL}\" }}" "${REPO}:${DEPLOYED}" 2>/dev/null || true)
+
+          if [ "$DATA_SHA" = "$DEPLOYED_SHA" ] && [ "$FORCE" != "true" ]; then
+            echo "Unchanged: the RAiDs equal those of the deployed \`${DEPLOYED}\`; nothing built." >> "$GITHUB_STEP_SUMMARY"
+            echo "CHANGED=false" >> "$GITHUB_ENV"
+          else
+            echo "Changed RAiDs (or force) against the deployed \`${DEPLOYED}\`." >> "$GITHUB_STEP_SUMMARY"
+            echo "CHANGED=true" >> "$GITHUB_ENV"
+          fi
+          echo "REPO=${REPO}" >> "$GITHUB_ENV"
+          echo "DATA_SHA=${DATA_SHA}" >> "$GITHUB_ENV"
+
+      - name: Build and push
+        if: env.CHANGED == 'true'
+        env:
+          IAM_CLIENT_SECRET: ${{ secrets.IAM_CLIENT_SECRET }}
+          RAID_DUMPER_CLIENT_SECRET: ${{ secrets.RAID_DUMPER_CLIENT_SECRET }}
+        run: |
+          TAG="sha-${GITHUB_SHA::7}-${STAGE}-${GITHUB_RUN_NUMBER}"
+          # related-RAiD links point to this stage's own site: siteUrl of config/<stage>.json + /raids/
           export PUBLIC_BASE_URL="$(jq -r .siteUrl raid-agency-app-static/public/app-config.json)/raids/"
-          # --build-arg NAME without a value takes it from the env
+          # --build-arg NAME without a value takes it from the environment, so the secrets stay off the command line
           docker build --no-cache --build-arg IAM_CLIENT_SECRET --build-arg RAID_DUMPER_CLIENT_SECRET \
-            --build-arg PUBLIC_BASE_URL -t "${IMAGE}" raid-agency-app-static
-          echo "PUBLIC_BASE_URL: \`${PUBLIC_BASE_URL}\`" >> "$GITHUB_STEP_SUMMARY"            
-          docker push "${IMAGE}"
-          echo "Image: \`${IMAGE}\`" >> "$GITHUB_STEP_SUMMARY"
+            --build-arg PUBLIC_BASE_URL --label "${DATA_LABEL}=${DATA_SHA}" -t "${REPO}:${TAG}" raid-agency-app-static
+          echo "PUBLIC_BASE_URL: \`${PUBLIC_BASE_URL}\`" >> "$GITHUB_STEP_SUMMARY"
+          docker push "${REPO}:${TAG}"
+          echo "Image: \`${REPO}:${TAG}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "TAG=${TAG}" >> "$GITHUB_ENV"
+
+      - name: Commit the tag to k8s-raid-au
+        if: env.CHANGED == 'true'
+        working-directory: k8s-raid-au
+        run: |
+          sed -i "/name: ghcr.io\/crkn-rcdr\/raid-agency-app-static$/{n;s/newTag: .*/newTag: ${TAG}/}" "${K8S_IMAGES}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "(images: raid-agency-app-static ${TAG} (${{ github.repository }} run ${GITHUB_RUN_ID}))"
+          git pull --rebase
+          git push
+          echo "Committed: \`${TAG}\` to ${K8S_REPO} ${K8S_IMAGES}" >> "$GITHUB_STEP_SUMMARY"
